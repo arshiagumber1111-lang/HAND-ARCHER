@@ -43,6 +43,48 @@ background_path = os.path.join(
 background = pygame.image.load(background_path)
 background = pygame.transform.scale(background, (WIDTH, HEIGHT))
 
+# ---------------- SOUND EFFECTS ----------------
+
+SOUND_DIR = os.path.join(BASE_DIR, "assets", "sounds")
+
+try:
+    if not pygame.mixer.get_init():
+        pygame.mixer.init()
+    pygame.mixer.set_num_channels(8)
+except pygame.error as error:
+    print("Audio could not be initialized:", error)
+
+
+def load_sound(filename, volume=0.65):
+
+    sound_path = os.path.join(SOUND_DIR, filename)
+
+    try:
+        sound = pygame.mixer.Sound(sound_path)
+        sound.set_volume(volume)
+        return sound
+
+    except (pygame.error, FileNotFoundError) as error:
+        print(f"Sound not loaded ({filename}): {error}")
+        return None
+
+
+def play_sound(sound):
+
+    if sound is not None and pygame.mixer.get_init():
+
+        try:
+            sound.play()
+
+        except pygame.error:
+            pass
+
+
+bow_pull_sound = load_sound("bow_pull.wav", 0.45)
+arrow_shoot_sound = load_sound("arrow_shoot.wav", 0.65)
+target_hit_sound = load_sound("target_hit.wav", 0.70)
+arrow_miss_sound = load_sound("arrow_miss.wav", 0.55)
+
 # ---------------- WEBCAM ----------------
 
 camera = cv2.VideoCapture(0)
@@ -112,6 +154,7 @@ def draw_bow(surface, pull_distance):
     points = []
 
     for i in range(41):
+
         t = i / 40
         y = -110 + t * 220
         x = 45 * math.sin(t * math.pi)
@@ -191,6 +234,7 @@ def draw_power_bar(surface, power):
     )
 
     if fill_width > 0:
+
         pygame.draw.rect(
             surface,
             GOLD,
@@ -237,8 +281,9 @@ def draw_target(surface):
         3
     )
 
-    # Soft outer magical ring.
-    pulse = 4 + int((math.sin(pygame.time.get_ticks() / 220) + 1) * 3)
+    pulse = 4 + int(
+        (math.sin(pygame.time.get_ticks() / 220) + 1) * 3
+    )
 
     pygame.draw.circle(
         surface,
@@ -252,9 +297,9 @@ def draw_target(surface):
 # ---------------- VISUAL EFFECTS ----------------
 
 def create_burst(x, y, color, count=18):
-    """Create small glowing particles for release and target-hit effects."""
 
     for _ in range(count):
+
         angle = random.uniform(0, math.tau)
         speed = random.uniform(2.0, 7.0)
 
@@ -298,7 +343,6 @@ def update_and_draw_particles(surface):
 
 
 def draw_arrow_trail(surface, trail, color):
-    """Draw a fading trail behind an arrow."""
 
     if len(trail) < 2:
         return
@@ -334,6 +378,8 @@ def shoot_arrow(angle, power=50):
 
     power = max(0, min(100, power))
 
+    play_sound(arrow_shoot_sound)
+
     speed = 12 + (power / 100) * 12
 
     arrows.append({
@@ -344,7 +390,6 @@ def shoot_arrow(angle, power=50):
         "trail": []
     })
 
-    # Magical release burst.
     create_burst(bow_x + 60, bow_y, CYAN, 12)
 
     arrows_left -= 1
@@ -379,7 +424,8 @@ def register_hit(distance):
     score += points
     hits += 1
 
-    # Golden spark burst at the target on every successful hit.
+    play_sound(target_hit_sound)
+
     create_burst(target_x, target_y, GOLD, 28)
     create_burst(target_x, target_y, CYAN, 12)
 
@@ -447,7 +493,7 @@ print("HAND-ARCHER STARTED")
 print("FIST = Reload arrow")
 print("PINCH = Pull bow and charge power")
 print("OPEN PALM = Shoot")
-print("VISUAL EFFECTS = Arrow trails and target-hit sparks")
+print("SOUND EFFECTS = Enabled when files are available")
 print("SPACE = Keyboard backup shooting")
 print("R = Restart after game over")
 print("Q = Exit")
@@ -646,6 +692,8 @@ while running:
 
             if not bow_loaded:
 
+                play_sound(bow_pull_sound)
+
                 pinch_start_x = finger_x
                 pull_amount = 35
 
@@ -722,7 +770,6 @@ while running:
         previous_x = arrow["x"]
         previous_y = arrow["y"]
 
-        # Store previous positions for the glowing trail.
         arrow["trail"].append((previous_x, previous_y))
 
         if len(arrow["trail"]) > 12:
@@ -731,7 +778,6 @@ while running:
         arrow["x"] += arrow["vx"]
         arrow["y"] += arrow["vy"]
 
-        # Draw trail behind arrow.
         draw_arrow_trail(screen, arrow["trail"], CYAN)
 
         draw_arrow(
@@ -776,6 +822,7 @@ while running:
             else:
 
                 misses += 1
+                play_sound(arrow_miss_sound)
                 print("MISSED! Total misses:", misses)
 
             arrows.remove(arrow)
@@ -789,6 +836,7 @@ while running:
         ):
 
             misses += 1
+            play_sound(arrow_miss_sound)
             arrows.remove(arrow)
 
     # ---------------- PARTICLE ANIMATIONS ----------------
