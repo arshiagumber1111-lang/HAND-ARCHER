@@ -1,3 +1,4 @@
+
 import cv2
 import mp_solutions_compat
 import mediapipe as mp
@@ -65,16 +66,23 @@ hands = mp_hands.Hands(
 bow_x, bow_y = 190, 360
 target_x, target_y = 1080, 360
 
-PINCH_THRESHOLD = 0.075  # normalized landmark distance; works across camera sizes
-STABLE_FRAMES = 2
+PINCH_THRESHOLD = 0.075
+STABLE_FRAMES = 3
 
 gesture_candidate = "NONE"
 gesture_frames = 0
 stable_gesture = "NONE"
 
 bow_loaded = False
+arrow_ready = True
+
 pull_amount = 0
 pinch_start_x = None
+
+charge_started_at = None
+power_level = 0
+
+fist_was_active = False
 aim_angle = 0
 
 # ---------------- GAME DATA ----------------
@@ -162,6 +170,41 @@ def draw_arrow(surface, x, y, angle, color=GOLD):
     pygame.draw.polygon(surface, WHITE, [end, left, right])
 
 
+# ---------------- DRAW POWER BAR ----------------
+
+def draw_power_bar(surface, power):
+
+    bar_x, bar_y = 30, 300
+    bar_width, bar_height = 220, 18
+
+    pygame.draw.rect(
+        surface,
+        (35, 30, 45),
+        (bar_x, bar_y, bar_width, bar_height),
+        border_radius=8
+    )
+
+    fill_width = int(
+        bar_width * max(0, min(100, power)) / 100
+    )
+
+    if fill_width > 0:
+        pygame.draw.rect(
+            surface,
+            GOLD,
+            (bar_x, bar_y, fill_width, bar_height),
+            border_radius=8
+        )
+
+    pygame.draw.rect(
+        surface,
+        WHITE,
+        (bar_x, bar_y, bar_width, bar_height),
+        2,
+        border_radius=8
+    )
+
+
 # ---------------- DRAW TARGET ----------------
 
 def draw_target(surface):
@@ -176,36 +219,48 @@ def draw_target(surface):
     radii = [65, 50, 34, 17]
 
     for color, radius in zip(colors, radii):
+
         pygame.draw.circle(
-            surface, color,
-            (target_x, target_y), radius
+            surface,
+            color,
+            (target_x, target_y),
+            radius
         )
 
     pygame.draw.circle(
-        surface, GOLD,
-        (target_x, target_y), 65, 3
+        surface,
+        GOLD,
+        (target_x, target_y),
+        65,
+        3
     )
 
 
 # ---------------- SHOOT ARROW ----------------
 
-def shoot_arrow(angle):
+def shoot_arrow(angle, power=50):
 
-    global arrows_left
+    global arrows_left, arrow_ready, power_level
 
-    if game_over or arrows_left <= 0:
+    if game_over or arrows_left <= 0 or not arrow_ready:
         return
+
+    power = max(0, min(100, power))
+
+    speed = 12 + (power / 100) * 12
 
     arrows.append({
         "x": float(bow_x + 60),
         "y": float(bow_y),
-        "vx": math.cos(angle) * 18,
-        "vy": math.sin(angle) * 18
+        "vx": math.cos(angle) * speed,
+        "vy": math.sin(angle) * speed
     })
 
     arrows_left -= 1
+    arrow_ready = False
+    power_level = 0
 
-    print("ARROW FIRED!")
+    print("ARROW FIRED! POWER:", int(power), "%")
     print("ARROWS LEFT:", arrows_left)
 
 
@@ -216,19 +271,23 @@ def register_hit(distance):
     global score, hits, hit_message, hit_message_timer
 
     if distance <= 17:
+
         points = 50
         hit_message = "BULLSEYE! +50"
 
     elif distance <= 34:
+
         points = 30
         hit_message = "GREAT HIT! +30"
 
     else:
+
         points = 10
         hit_message = "TARGET HIT! +10"
 
     score += points
     hits += 1
+
     hit_message_timer = 60
 
     print(hit_message)
@@ -241,8 +300,17 @@ def restart_game():
 
     global arrows, score, hits, misses
     global arrows_left, game_start_time, game_over
-    global bow_loaded, pull_amount, pinch_start_x, hit_message, hit_message_timer
-    global gesture_candidate, gesture_frames, stable_gesture
+
+    global bow_loaded, arrow_ready
+    global pull_amount, pinch_start_x
+    global charge_started_at, power_level
+    global fist_was_active
+
+    global hit_message, hit_message_timer
+
+    global gesture_candidate
+    global gesture_frames
+    global stable_gesture
 
     arrows = []
 
@@ -256,8 +324,15 @@ def restart_game():
     game_over = False
 
     bow_loaded = False
+    arrow_ready = True
+
     pull_amount = 0
     pinch_start_x = None
+
+    charge_started_at = None
+    power_level = 0
+
+    fist_was_active = False
 
     hit_message = ""
     hit_message_timer = 0
@@ -273,7 +348,8 @@ def restart_game():
 
 print("--------------------------------")
 print("HAND-ARCHER STARTED")
-print("PINCH = Pull bow")
+print("FIST = Reload arrow")
+print("PINCH = Pull bow and charge power")
 print("OPEN PALM = Shoot")
 print("SPACE = Keyboard backup shooting")
 print("R = Restart after game over")
@@ -285,7 +361,7 @@ print("--------------------------------")
 
 while running:
 
-    # Timer
+    # TIMER
 
     elapsed_seconds = (
         pygame.time.get_ticks() - game_start_time
@@ -309,7 +385,7 @@ while running:
                 restart_game()
 
             if event.key == pygame.K_SPACE and not game_over:
-                shoot_arrow(aim_angle)
+                shoot_arrow(aim_angle, 50)
 
     # ---------------- CAMERA ----------------
 
@@ -320,7 +396,11 @@ while running:
 
     frame = cv2.flip(frame, 1)
 
-    rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    rgb_frame = cv2.cvtColor(
+        frame,
+        cv2.COLOR_BGR2RGB
+    )
+
     results = hands.process(rgb_frame)
 
     screen.blit(background, (0, 0))
@@ -340,23 +420,64 @@ while running:
         finger_x = int(index.x * WIDTH)
         finger_y = int(index.y * HEIGHT)
 
-        thumb_x = int(thumb.x * WIDTH)
-        thumb_y = int(thumb.y * HEIGHT)
-
-        distance = math.hypot(index.x - thumb.x, index.y - thumb.y)
-
-        open_palm = (
-            landmarks[8].y < landmarks[6].y
-            and landmarks[12].y < landmarks[10].y
-            and landmarks[16].y < landmarks[14].y
-            and landmarks[20].y < landmarks[18].y
+        distance = math.hypot(
+            index.x - thumb.x,
+            index.y - thumb.y
         )
 
+        # ROBUST GESTURE DETECTION
+
+        wrist = landmarks[0]
+
+        finger_pairs = [
+            (8, 6),
+            (12, 10),
+            (16, 14),
+            (20, 18)
+        ]
+
+        extended_fingers = 0
+        curled_fingers = 0
+
+        for tip_id, pip_id in finger_pairs:
+
+            tip = landmarks[tip_id]
+            pip = landmarks[pip_id]
+
+            tip_distance = math.hypot(
+                tip.x - wrist.x,
+                tip.y - wrist.y
+            )
+
+            pip_distance = math.hypot(
+                pip.x - wrist.x,
+                pip.y - wrist.y
+            )
+
+            if tip_distance > pip_distance * 1.08:
+                extended_fingers += 1
+
+            elif tip_distance < pip_distance * 1.02:
+                curled_fingers += 1
+
+        open_palm = extended_fingers >= 3
+        closed_fist = curled_fingers >= 3
+
+        # PINCH HAS PRIORITY
+
         if distance < PINCH_THRESHOLD:
+
             raw_gesture = "PINCH"
 
+        elif closed_fist:
+
+            raw_gesture = "FIST"
+
         elif open_palm:
+
             raw_gesture = "OPEN"
+
+        # AIMING
 
         aim_angle = math.atan2(
             finger_y - bow_y,
@@ -378,53 +499,124 @@ while running:
     if not game_over:
 
         if raw_gesture == gesture_candidate:
+
             gesture_frames += 1
+
         else:
+
             gesture_candidate = raw_gesture
             gesture_frames = 1
 
         if gesture_frames >= STABLE_FRAMES:
+
             stable_gesture = gesture_candidate
 
-        # Pinch pulls the bowstring. Moving the pinched fingers left
-        # increases the draw distance, so the string and arrow visibly move.
-        if stable_gesture == "PINCH":
+        # FIST = RELOAD
+
+        if stable_gesture == "FIST":
+
+            if not fist_was_active:
+
+                if not arrow_ready and arrows_left > 0:
+
+                    arrow_ready = True
+                    print("ARROW RELOADED!")
+
+                elif arrow_ready:
+
+                    print("ARROW ALREADY LOADED!")
+
+                else:
+
+                    print("NO ARROWS LEFT!")
+
+                bow_loaded = False
+                pull_amount = 0
+                pinch_start_x = None
+
+                charge_started_at = None
+                power_level = 0
+
+            fist_was_active = True
+
+        else:
+
+            fist_was_active = False
+
+        # PINCH = PULL AND CHARGE
+
+        if stable_gesture == "PINCH" and arrow_ready:
+
             if not bow_loaded:
+
                 pinch_start_x = finger_x
-                pull_amount = 35  # visible draw as soon as pinch is detected
+                pull_amount = 35
+
+                charge_started_at = pygame.time.get_ticks()
+                power_level = 0
 
             bow_loaded = True
 
             if pinch_start_x is not None:
-                pull_amount = max(35, min(120, 35 + pinch_start_x - finger_x))
 
-        # Open palm releases the arrow.
-        elif stable_gesture == "OPEN" and bow_loaded:
-            shoot_arrow(aim_angle)
+                pull_amount = max(
+                    35,
+                    min(120, 35 + pinch_start_x - finger_x)
+                )
+
+            if charge_started_at is not None:
+
+                charge_elapsed = (
+                    pygame.time.get_ticks() - charge_started_at
+                )
+
+                power_level = min(
+                    100,
+                    int(charge_elapsed / 15)
+                )
+
+        # OPEN PALM = SHOOT
+
+        elif (
+            stable_gesture == "OPEN"
+            and bow_loaded
+            and arrow_ready
+        ):
+
+            shoot_arrow(aim_angle, power_level)
+
             bow_loaded = False
             pull_amount = 0
             pinch_start_x = None
+
+            charge_started_at = None
+            power_level = 0
 
             stable_gesture = "NONE"
             gesture_candidate = "NONE"
             gesture_frames = 0
 
-        # If the hand leaves the pinch pose, return the string to rest.
         elif stable_gesture == "NONE" and not bow_loaded:
+
             pull_amount = 0
+            charge_started_at = None
+            power_level = 0
 
     # ---------------- DRAW GAME ----------------
 
     draw_target(screen)
+
     draw_bow(screen, pull_amount)
 
-    draw_arrow(
-        screen,
-        bow_x + 55 - pull_amount,
-        bow_y,
-        aim_angle,
-        CYAN if bow_loaded else GOLD
-    )
+    if arrow_ready:
+
+        draw_arrow(
+            screen,
+            bow_x + 55 - pull_amount,
+            bow_y,
+            aim_angle,
+            CYAN if bow_loaded else GOLD
+        )
 
     # ---------------- ARROW MOVEMENT ----------------
 
@@ -440,10 +632,16 @@ while running:
             screen,
             arrow["x"],
             arrow["y"],
-            math.atan2(arrow["vy"], arrow["vx"])
+            math.atan2(
+                arrow["vy"],
+                arrow["vx"]
+            )
         )
 
-        speed = math.hypot(arrow["vx"], arrow["vy"])
+        speed = math.hypot(
+            arrow["vx"],
+            arrow["vy"]
+        )
 
         unit_x = arrow["vx"] / speed
         unit_y = arrow["vy"] / speed
@@ -466,8 +664,11 @@ while running:
             )
 
             if perpendicular_distance <= 65:
+
                 register_hit(perpendicular_distance)
+
             else:
+
                 misses += 1
                 print("MISSED! Total misses:", misses)
 
@@ -480,12 +681,17 @@ while running:
             or arrow["y"] < -100
             or arrow["y"] > HEIGHT + 100
         ):
+
             misses += 1
             arrows.remove(arrow)
 
     # ---------------- GAME OVER CHECK ----------------
 
-    if time_left <= 0 or (arrows_left <= 0 and len(arrows) == 0):
+    if (
+        time_left <= 0
+        or (arrows_left <= 0 and len(arrows) == 0)
+    ):
+
         game_over = True
         bow_loaded = False
 
@@ -507,27 +713,63 @@ while running:
     )
 
     screen.blit(
-        font.render(f"ARROWS: {arrows_left}/{TOTAL_ARROWS}", True, WHITE),
+        font.render(
+            f"ARROWS: {arrows_left}/{TOTAL_ARROWS}",
+            True,
+            WHITE
+        ),
         (30, 160)
     )
 
     timer_color = RED if time_left <= 10 else WHITE
 
     screen.blit(
-        font.render(f"TIME: {time_left}s", True, timer_color),
+        font.render(
+            f"TIME: {time_left}s",
+            True,
+            timer_color
+        ),
         (30, 205)
     )
 
-    status = f"BOW PULLED: {pull_amount}px" if bow_loaded else "READY TO SHOOT"
+    if bow_loaded:
+
+        status = f"CHARGING: {power_level}%"
+
+    elif arrow_ready:
+
+        status = "ARROW READY"
+
+    else:
+
+        status = "MAKE A FIST TO RELOAD"
 
     screen.blit(
-        font.render(status, True, GREEN if bow_loaded else WHITE),
+        font.render(
+            status,
+            True,
+            GREEN if bow_loaded else WHITE
+        ),
         (30, 250)
     )
 
+    draw_power_bar(screen, power_level)
+
+    gesture_text = small_font.render(
+        f"GESTURE: {stable_gesture}",
+        True,
+        CYAN
+    )
+
+    screen.blit(gesture_text, (30, 330))
+
     if hit_message_timer > 0:
 
-        message = big_font.render(hit_message, True, GOLD)
+        message = big_font.render(
+            hit_message,
+            True,
+            GOLD
+        )
 
         screen.blit(
             message,
@@ -538,7 +780,7 @@ while running:
 
     screen.blit(
         small_font.render(
-            "PINCH: PULL | OPEN PALM: SHOOT | SPACE: BACKUP | Q: EXIT",
+            "FIST: RELOAD | PINCH: CHARGE | OPEN PALM: SHOOT | SPACE: BACKUP | Q: EXIT",
             True,
             WHITE
         ),
@@ -549,23 +791,79 @@ while running:
 
     if game_over:
 
-        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay = pygame.Surface(
+            (WIDTH, HEIGHT),
+            pygame.SRCALPHA
+        )
+
         overlay.fill((0, 0, 0, 190))
         screen.blit(overlay, (0, 0))
 
-        title = big_font.render("GAME OVER", True, GOLD)
-        final_score = font.render(f"FINAL SCORE: {score}", True, WHITE)
-        final_hits = font.render(f"HITS: {hits}", True, GREEN)
-        final_misses = font.render(f"MISSES: {misses}", True, RED)
-        restart_text = font.render("PRESS R TO PLAY AGAIN", True, CYAN)
-        exit_text = small_font.render("PRESS Q TO EXIT", True, WHITE)
+        title = big_font.render(
+            "GAME OVER",
+            True,
+            GOLD
+        )
 
-        screen.blit(title, title.get_rect(center=(WIDTH // 2, 220)))
-        screen.blit(final_score, final_score.get_rect(center=(WIDTH // 2, 310)))
-        screen.blit(final_hits, final_hits.get_rect(center=(WIDTH // 2, 365)))
-        screen.blit(final_misses, final_misses.get_rect(center=(WIDTH // 2, 415)))
-        screen.blit(restart_text, restart_text.get_rect(center=(WIDTH // 2, 500)))
-        screen.blit(exit_text, exit_text.get_rect(center=(WIDTH // 2, 550)))
+        final_score = font.render(
+            f"FINAL SCORE: {score}",
+            True,
+            WHITE
+        )
+
+        final_hits = font.render(
+            f"HITS: {hits}",
+            True,
+            GREEN
+        )
+
+        final_misses = font.render(
+            f"MISSES: {misses}",
+            True,
+            RED
+        )
+
+        restart_text = font.render(
+            "PRESS R TO PLAY AGAIN",
+            True,
+            CYAN
+        )
+
+        exit_text = small_font.render(
+            "PRESS Q TO EXIT",
+            True,
+            WHITE
+        )
+
+        screen.blit(
+            title,
+            title.get_rect(center=(WIDTH // 2, 220))
+        )
+
+        screen.blit(
+            final_score,
+            final_score.get_rect(center=(WIDTH // 2, 310))
+        )
+
+        screen.blit(
+            final_hits,
+            final_hits.get_rect(center=(WIDTH // 2, 365))
+        )
+
+        screen.blit(
+            final_misses,
+            final_misses.get_rect(center=(WIDTH // 2, 415))
+        )
+
+        screen.blit(
+            restart_text,
+            restart_text.get_rect(center=(WIDTH // 2, 500))
+        )
+
+        screen.blit(
+            exit_text,
+            exit_text.get_rect(center=(WIDTH // 2, 550))
+        )
 
     pygame.display.flip()
     clock.tick(30)
@@ -583,9 +881,4 @@ print("FINAL SCORE:", score)
 print("HITS:", hits)
 print("MISSES:", misses)
 print("--------------------------------")
-
-
-
-
-
 
