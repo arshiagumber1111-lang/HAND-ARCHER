@@ -6,6 +6,7 @@ import pygame
 import os
 import sys
 import math
+import random
 
 pygame.init()
 
@@ -88,6 +89,7 @@ aim_angle = 0
 # ---------------- GAME DATA ----------------
 
 arrows = []
+particles = []
 
 score = 0
 hits = 0
@@ -235,6 +237,91 @@ def draw_target(surface):
         3
     )
 
+    # Soft outer magical ring.
+    pulse = 4 + int((math.sin(pygame.time.get_ticks() / 220) + 1) * 3)
+
+    pygame.draw.circle(
+        surface,
+        (150, 100, 255),
+        (target_x, target_y),
+        72 + pulse,
+        2
+    )
+
+
+# ---------------- VISUAL EFFECTS ----------------
+
+def create_burst(x, y, color, count=18):
+    """Create small glowing particles for release and target-hit effects."""
+
+    for _ in range(count):
+        angle = random.uniform(0, math.tau)
+        speed = random.uniform(2.0, 7.0)
+
+        particles.append({
+            "x": float(x),
+            "y": float(y),
+            "vx": math.cos(angle) * speed,
+            "vy": math.sin(angle) * speed,
+            "life": random.randint(16, 30),
+            "max_life": 30,
+            "color": color,
+            "radius": random.randint(2, 5)
+        })
+
+
+def update_and_draw_particles(surface):
+
+    for particle in particles[:]:
+
+        particle["x"] += particle["vx"]
+        particle["y"] += particle["vy"]
+
+        particle["vx"] *= 0.94
+        particle["vy"] *= 0.94
+
+        particle["life"] -= 1
+
+        if particle["life"] <= 0:
+            particles.remove(particle)
+            continue
+
+        fade = particle["life"] / particle["max_life"]
+        radius = max(1, int(particle["radius"] * fade))
+
+        pygame.draw.circle(
+            surface,
+            particle["color"],
+            (int(particle["x"]), int(particle["y"])),
+            radius
+        )
+
+
+def draw_arrow_trail(surface, trail, color):
+    """Draw a fading trail behind an arrow."""
+
+    if len(trail) < 2:
+        return
+
+    for i in range(1, len(trail)):
+
+        fade = i / len(trail)
+        width = max(1, int(7 * fade))
+
+        trail_color = (
+            int(color[0] * fade),
+            int(color[1] * fade),
+            int(color[2] * fade)
+        )
+
+        pygame.draw.line(
+            surface,
+            trail_color,
+            (int(trail[i - 1][0]), int(trail[i - 1][1])),
+            (int(trail[i][0]), int(trail[i][1])),
+            width
+        )
+
 
 # ---------------- SHOOT ARROW ----------------
 
@@ -253,8 +340,12 @@ def shoot_arrow(angle, power=50):
         "x": float(bow_x + 60),
         "y": float(bow_y),
         "vx": math.cos(angle) * speed,
-        "vy": math.sin(angle) * speed
+        "vy": math.sin(angle) * speed,
+        "trail": []
     })
+
+    # Magical release burst.
+    create_burst(bow_x + 60, bow_y, CYAN, 12)
 
     arrows_left -= 1
     arrow_ready = False
@@ -288,6 +379,10 @@ def register_hit(distance):
     score += points
     hits += 1
 
+    # Golden spark burst at the target on every successful hit.
+    create_burst(target_x, target_y, GOLD, 28)
+    create_burst(target_x, target_y, CYAN, 12)
+
     hit_message_timer = 60
 
     print(hit_message)
@@ -298,7 +393,7 @@ def register_hit(distance):
 
 def restart_game():
 
-    global arrows, score, hits, misses
+    global arrows, particles, score, hits, misses
     global arrows_left, game_start_time, game_over
 
     global bow_loaded, arrow_ready
@@ -313,6 +408,7 @@ def restart_game():
     global stable_gesture
 
     arrows = []
+    particles = []
 
     score = 0
     hits = 0
@@ -351,6 +447,7 @@ print("HAND-ARCHER STARTED")
 print("FIST = Reload arrow")
 print("PINCH = Pull bow and charge power")
 print("OPEN PALM = Shoot")
+print("VISUAL EFFECTS = Arrow trails and target-hit sparks")
 print("SPACE = Keyboard backup shooting")
 print("R = Restart after game over")
 print("Q = Exit")
@@ -625,8 +722,17 @@ while running:
         previous_x = arrow["x"]
         previous_y = arrow["y"]
 
+        # Store previous positions for the glowing trail.
+        arrow["trail"].append((previous_x, previous_y))
+
+        if len(arrow["trail"]) > 12:
+            arrow["trail"].pop(0)
+
         arrow["x"] += arrow["vx"]
         arrow["y"] += arrow["vy"]
+
+        # Draw trail behind arrow.
+        draw_arrow_trail(screen, arrow["trail"], CYAN)
 
         draw_arrow(
             screen,
@@ -684,6 +790,10 @@ while running:
 
             misses += 1
             arrows.remove(arrow)
+
+    # ---------------- PARTICLE ANIMATIONS ----------------
+
+    update_and_draw_particles(screen)
 
     # ---------------- GAME OVER CHECK ----------------
 
@@ -881,4 +991,5 @@ print("FINAL SCORE:", score)
 print("HITS:", hits)
 print("MISSES:", misses)
 print("--------------------------------")
+
 
