@@ -64,3 +64,15 @@ Core gameplay, gesture controls, graphics, and sound effects implemented. Final 
 
 ## 📌 Repository
 https://github.com/arshiagumber1111-lang/HAND-ARCHER
+
+## 🎥 Gameplay Demo
+
+Watch the HAND-ARCHER gameplay video:
+
+[▶️ Watch HAND-ARCHER Demo](assets/demo/HAND-ARCHER-demo.mp4)
+
+## 🖼️ Game Screenshot
+
+### Main Menu
+
+![HAND-ARCHER Main Menu](assets/screenshots/main_menu.png)
